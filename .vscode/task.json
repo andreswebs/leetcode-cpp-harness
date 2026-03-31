@@ -1,0 +1,25 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "build C++23",
+      "type": "shell",
+      "command": "clang++",
+      "args": [
+        "-std=c++23",
+        "-g",
+        "-DLC_LOCAL",
+        "-fsanitize=address,undefined",
+        "-fno-omit-frame-pointer",
+        "${file}",
+        "-o",
+        "${workspaceFolder}/bin/${fileBasenameNoExtension}"
+      ],
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      },
+      "problemMatcher": ["$gcc"]
+    }
+  ]
+}
