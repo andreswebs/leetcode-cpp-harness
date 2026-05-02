@@ -17,7 +17,7 @@ A C++23 local test harness for LeetCode problems. Handles all I/O boilerplate so
 cmake -S . -B build && cmake --build build
 ```
 
-Binary goes to `./bin/leetcode`.
+Binary goes to `./bin/leetcode`. Run `ctest --test-dir build` to execute the harness self-tests.
 
 ## Usage
 

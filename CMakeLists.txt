@@ -15,3 +15,6 @@ target_compile_options(leetcode PRIVATE
 target_link_options(leetcode PRIVATE
     -fsanitize=address,undefined
 )
+
+enable_testing()
+add_subdirectory(tests)

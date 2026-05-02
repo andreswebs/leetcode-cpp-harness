@@ -25,10 +25,23 @@ struct TreeNode
     TreeNode(int x) : val(x), left(nullptr), right(nullptr) {}
     TreeNode(int x, TreeNode *left, TreeNode *right)
         : val(x), left(left), right(right) {}
+    // Iterative teardown: a recursive `delete left; delete right;` overflows
+    // the stack on degenerate trees (e.g. a 5*10^4 right-leaning chain). We
+    // detach children before pushing them onto the worklist so the dtor of
+    // each popped node finds null children and does no further recursion.
     ~TreeNode()
     {
-        delete left;
-        delete right;
+        vector<TreeNode *> work;
+        if (left) { work.push_back(left); left = nullptr; }
+        if (right) { work.push_back(right); right = nullptr; }
+        while (!work.empty())
+        {
+            TreeNode *n = work.back();
+            work.pop_back();
+            if (n->left) { work.push_back(n->left); n->left = nullptr; }
+            if (n->right) { work.push_back(n->right); n->right = nullptr; }
+            delete n;
+        }
     }
 };
 struct ListNode
@@ -38,7 +51,21 @@ struct ListNode
     ListNode() : val(0), next(nullptr) {}
     ListNode(int x) : val(x), next(nullptr) {}
     ListNode(int x, ListNode *next) : val(x), next(next) {}
-    ~ListNode() { delete next; }
+    // Iterative teardown: a recursive `delete next` overflows the stack on
+    // long chains. Detach each successor before deleting so the dtor body of
+    // each freed node sees a null `next` and exits without recursing.
+    ~ListNode()
+    {
+        ListNode *cur = next;
+        next = nullptr;
+        while (cur)
+        {
+            ListNode *nxt = cur->next;
+            cur->next = nullptr;
+            delete cur;
+            cur = nxt;
+        }
+    }
 };
 
 template <typename T>
@@ -63,6 +90,11 @@ void print_impl(ostream &os, const T &val, bool write_newline)
         os << '"' << val.to_string() << '"';
     else if constexpr (same_as<T, TreeNode *>)
     {
+        // Note: this BFS print emits trailing `null` slots for the leaves
+        // on the last level (e.g. `[1,2,3,null,null,null,null]`). LeetCode
+        // tolerates the same on input, and round-tripping through `parse`
+        // produces an identical tree. The output is intentionally noisier
+        // than the canonical LeetCode form — do not "fix" it.
         queue<TreeNode *> q;
         os << '[';
         if (val)
@@ -122,7 +154,15 @@ void print_impl(ostream &os, const T &val, bool write_newline)
         {
             if (it != val.begin())
                 os << ',';
-            print_impl(os, *it, false);
+            // vector<bool> yields a proxy reference, not bool&. Materialize
+            // a real bool so the static dispatch in print_impl matches.
+            if constexpr (same_as<typename T::value_type, bool>)
+            {
+                bool b = *it;
+                print_impl(os, b, false);
+            }
+            else
+                print_impl(os, *it, false);
         }
         os << ']';
     }
@@ -173,8 +213,16 @@ T parse(istream &is)
     }
     else if constexpr (same_as<T, bool>)
     {
+        // Read alpha chars only so that a trailing ',' or ']' (e.g. inside
+        // `[true,false]`) does not get glued onto the token by `is >> s`.
         string s;
-        if (!(is >> s))
+        char c;
+        while (is && isalpha(static_cast<unsigned char>(is.peek())))
+        {
+            is.get(c);
+            s += c;
+        }
+        if (s.empty())
             throw runtime_error("Failed to parse bool");
         if (s != "true" && s != "false")
             throw runtime_error("Expected 'true' or 'false' for bool, got: " + s);
@@ -194,6 +242,18 @@ T parse(istream &is)
     }
     else if constexpr (same_as<T, TreeNode *>)
     {
+        // Level-order parse using a queue of "open" parents waiting to have
+        // their children filled. A dummy node seeds the queue so the very
+        // first token attaches as `dummy->right`, which then becomes the
+        // real root (returned via `dummy->right`). The `right` flag tracks
+        // which slot of `q.front()` we're filling next: it starts true (we
+        // are filling the dummy's right slot, i.e. the root) and then
+        // alternates left, right, left, right, ... for every subsequent
+        // parent in BFS order. We pop the parent from the queue once its
+        // right slot has been processed (whether or not the slot held
+        // `null`). A `null` token consumes a slot — toggling `right` and
+        // possibly popping — but does not create a node and does not
+        // enqueue.
         if (!(is >> ch) || ch != '[')
             throw runtime_error("Expected '[' at start of TreeNode array");
         is >> ws;
@@ -267,6 +327,9 @@ T parse(istream &is)
     }
     else if constexpr (same_as<T, ListNode *>)
     {
+        // The dummy/sentinel lets us append uniformly via `cur->next = ...`
+        // without special-casing the empty list: returning `dummy->next`
+        // yields `nullptr` for `[]` and the real head otherwise.
         auto dummy = new ListNode{};
         auto cur = dummy;
         if (!(is >> ch) || ch != '[')
@@ -309,6 +372,8 @@ T parse(istream &is)
         {
             while (true)
             {
+                if (!is || is.peek() == EOF)
+                    throw runtime_error("Unexpected EOF in array");
                 ans.emplace_back(parse<typename T::value_type>(is));
                 is >> ws;
                 if (!is)
